@@ -496,7 +496,8 @@ private:
     }
 
     /* Handle mark/clear; returns true if consumed (no EVENT_JSON is fired). */
-    bool handleMarkOrClear(switch_core_session_t *session, const std::string& msg) {
+    bool handleMarkOrClear(switch_core_session_t *session, const std::string& msg, bool& wasMark) {
+        wasMark = false;
         using jsonPtr = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
         jsonPtr root(cJSON_Parse(msg.c_str()), &cJSON_Delete);
         if (!root) return false;
@@ -523,6 +524,7 @@ private:
 
         if (isMark) {
             queueMark(markName);
+            wasMark = true;
         } else {
             /* Everything sent before the clear is already queued (injection never
                blocks), so emptying the queue stops the whole interrupted response.
@@ -591,12 +593,13 @@ private:
                         }
                     }
                 } else {
-                    // Any non-audio message from the server means the old TTS
-                    // response has ended; re-enable audio injection.
-                    m_discardAudio.store(false, std::memory_order_release);
+                    bool wasMark = false;
+                    const bool consumed = (pr.ok != SWITCH_TRUE) && handleMarkOrClear(psession, msg, wasMark);
+                    // A mark is part of the response it annotates, so it must not end the discard.
+                    if (!wasMark) m_discardAudio.store(false, std::memory_order_release);
                     if (pr.ok == SWITCH_TRUE) {
                         m_notify(psession, EVENT_PLAY, msg.c_str());
-                    } else if (!handleMarkOrClear(psession, msg)) {
+                    } else if (!consumed) {
                         // fall back to EVENT_JSON
                         m_notify(psession, EVENT_JSON, msg.c_str());
                     }
@@ -1153,10 +1156,9 @@ extern "C" {
         auto streamer = active_streamer(session, "stream_session_flush");
         if (!streamer) return SWITCH_STATUS_FALSE;
 
-        // Drop audio already queued for playback, and audio still arriving from
-        // the websocket for the interrupted response.
-        streamer->clearPlayback();
+        // Discard first, so audio arriving mid-flush can't refill the emptied queue.
         streamer->discardIncomingAudio();
+        streamer->clearPlayback();
 
         switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_INFO,
                           "stream_session_flush: playback queue emptied, incoming audio discarded until the next non-audio message\n");

@@ -321,7 +321,7 @@ Immediately stops the media playing on the stream and clears the media queue:
 }
 ```
 
-Raw audio is queued for playback as soon as it arrives, so the server may send a response faster than real time. `clear` empties that queue, stopping everything sent before it, and returns all queued marks. Audio sent after the `clear` is treated as a new response and plays normally. Like `mark`, it is handled internally and generates no `mod_audio_stream::json` event.
+Raw audio is queued for playback as soon as it arrives, so the server may send a response faster than real time. The queue holds at most 120 seconds of audio (`MAX_PLAYBACK_QUEUE_SEC`); a message that would exceed it is dropped, with only a warning in the FreeSWITCH log. `clear` empties that queue, stopping everything sent before it, and returns all queued marks. Audio sent after the `clear` is treated as a new response and plays normally. Like `mark`, it is handled internally and generates no `mod_audio_stream::json` event.
 
 The `uuid_audio_stream <uuid> flush` command also empties the playback queue, but is triggered locally from the dialplan; since the server may not know about it, it additionally drops raw audio still arriving until the server's next non-audio message.
 
